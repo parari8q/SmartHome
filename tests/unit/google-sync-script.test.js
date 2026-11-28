@@ -7,7 +7,7 @@ import vm from "node:vm";
 const code = readFileSync(new URL("../../tools/google-calendar-sync.gs", import.meta.url), "utf8");
 const sb = {};
 vm.createContext(sb);
-vm.runInContext(code + "\n;this.__ = { parseConfig, eventSpec, mirrorEvent, colorFor, toList, addDaysKey };", sb);
+vm.runInContext(code + "\n;this.__ = { parseConfig, eventSpec, mirrorEvent, colorFor, toList, addDaysKey, planSync };", sb);
 const G = sb.__;
 const plain = (o) => JSON.parse(JSON.stringify(o));
 const ctx = { order: ["aaa", "bbb"], names: { aaa: "Ja", bbb: "Ola" } };
@@ -58,4 +58,19 @@ test("wydarzenia z Google → aplikacja (koniec całodniowych wyłączny)", () =
     { id: "y@2026-12-01", title: "Urlop", date: "2026-12-01", to: "2026-12-03" });
   assert.deepEqual(plain(G.mirrorEvent({ id: "z", title: "", allDay: true, start: U("2026-12-05T00:00:00"), end: U("2026-12-06T00:00:00") }, fmt)),
     { id: "z@2026-12-05", title: "(bez tytułu)", date: "2026-12-05" });
+});
+
+test("plan synchronizacji: duplikaty, stare wydarzenia bez znacznika, zmiany i usunięcia", () => {
+  const found = [
+    { gid: "g3", appId: "a", sig: "s1" }, { gid: "g1", appId: "a", sig: "s1" }, { gid: "g2", appId: "a", sig: "s1" }, // 3 kopie
+    { gid: "g4", appId: null, sig: null },        // ze starej wersji skryptu
+    { gid: "g5", appId: "b", sig: "stary" },      // zmienione w aplikacji
+    { gid: "g6", appId: "usuniete", sig: "x" },   // usuniete w aplikacji
+  ];
+  const plan = plain(G.planSync(found, { a: "s1", b: "nowy", c: "s3" }));
+  assert.deepEqual(plan.remove.sort(), ["g2", "g3", "g4", "g5", "g6"]); // zostaje g1 (najmniejsze gid)
+  assert.deepEqual(plan.create.sort(), ["b", "c"]);
+  // dwie kopie skryptu widza to samo -> ten sam wybor, nic nie znika na zmiane
+  assert.deepEqual(plain(G.planSync([{ gid: "x2", appId: "a", sig: "s" }, { gid: "x1", appId: "a", sig: "s" }], { a: "s" })), { remove: ["x2"], create: [] });
+  assert.deepEqual(plain(G.planSync([], {})), { remove: [], create: [] });
 });
