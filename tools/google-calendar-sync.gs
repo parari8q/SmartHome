@@ -12,6 +12,8 @@
  *   3. Na górze wybierz funkcję „instaluj” i kliknij „Uruchom”. Zgódź się na dostęp do kalendarza.
  * Zmiana grupy/konta w aplikacji = skopiuj konfigurację jeszcze raz, wklej i znów „instaluj”.
  * Wyłączenie: uruchom „odinstaluj” (kalendarz „SmartHome” możesz potem usunąć w Google).
+ * Wystarczy JEDEN projekt na konto Google — zbędne kopie usuń na script.google.com (duplikaty wydarzeń
+ * i tak są sprzątane przy każdej synchronizacji).
  */
 const KONFIGURACJA = 'WKLEJ_TUTAJ';
 
@@ -60,7 +62,7 @@ function config_() {
   if (!KONFIGURACJA || KONFIGURACJA === 'WKLEJ_TUTAJ') throw new Error('Wklej konfigurację z aplikacji do KONFIGURACJA na górze skryptu.');
   if (props.getProperty('CONFIG_SRC') !== KONFIGURACJA) { // nowa konfiguracja (np. inna grupa) — zacznij od zera
     const parsed = parseConfig(KONFIGURACJA);
-    removeAllMapped_(props);
+    props.getKeys().forEach((k) => { if (k.indexOf('ev_') === 0 || k === 'MIRROR_SIG') props.deleteProperty(k); }); // po starej wersji
     props.setProperty('CONFIG', JSON.stringify(parsed));
     props.setProperty('CONFIG_SRC', KONFIGURACJA);
     CacheService.getScriptCache().remove('idToken');
@@ -117,59 +119,64 @@ function smartHomeCalendar_() {
   return cal;
 }
 
+// Stan w Google jest jedynym zrodlem prawdy: kazde wydarzenie ma znaczniki smarthomeId i smarthomeSig.
+// Dzieki temu nawet kilka kopii skryptu (np. kilka projektow) nie tworzy duplikatow, a stare
+// duplikaty i wydarzenia bez znacznika (z poprzedniej wersji) sa sprzatane przy kazdej synchronizacji.
 function pushToGoogle_(cfg, ctx) {
   const events = db_(cfg, cfg.base + '/calendar_events') || {};
   const cal = smartHomeCalendar_();
-  const props = PropertiesService.getScriptProperties();
-  const all = props.getProperties();
-  const mapped = {};
-  Object.keys(all).forEach((k) => { if (k.indexOf('ev_') === 0) { try { mapped[k.slice(3)] = JSON.parse(all[k]); } catch (e) { /* pomin */ } } });
-  const seen = {};
+  const wanted = {};
+  const specs = {};
   Object.keys(events).forEach((startKey) => {
     toList(events[startKey]).forEach((ev) => {
       if (!ev || !ev.id) return;
-      seen[ev.id] = true;
       const spec = eventSpec(ev, startKey, ctx);
-      const sig = JSON.stringify(spec);
-      const m = mapped[ev.id];
-      if (m && m.s === sig) return;
-      if (m) removeGoogle_(cal, m);
-      const created = createGoogle_(cal, spec);
-      props.setProperty('ev_' + ev.id, JSON.stringify({ g: created.id, t: created.series ? 's' : 'e', s: sig }));
+      specs[ev.id] = spec;
+      wanted[ev.id] = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(spec)));
     });
   });
-  Object.keys(mapped).forEach((id) => {
-    if (seen[id]) return;
-    removeGoogle_(cal, mapped[id]);
-    props.deleteProperty('ev_' + id);
+  const found = scanCalendar_(cal);
+  const plan = planSync(found.map((f) => ({ gid: f.gid, appId: f.appId, sig: f.sig })), wanted);
+  const byGid = {};
+  found.forEach((f) => { byGid[f.gid] = f; });
+  plan.remove.forEach((gid) => deleteFound_(byGid[gid]));
+  plan.create.forEach((appId) => {
+    const item = createGoogle_(cal, specs[appId]);
+    item.setTag('smarthomeId', appId);
+    item.setTag('smarthomeSig', wanted[appId]);
   });
 }
 
-function removeAllMapped_(props) {
-  const all = props.getProperties();
-  const id = props.getProperty('CAL_ID');
-  const cal = id ? CalendarApp.getCalendarById(id) : null;
-  Object.keys(all).forEach((k) => {
-    if (k.indexOf('ev_') !== 0) return;
-    if (cal) { try { removeGoogle_(cal, JSON.parse(all[k])); } catch (e) { /* pomin */ } }
-    props.deleteProperty(k);
+/** Wszystkie wydarzenia kalendarza SmartHome (serie raz) ze znacznikami. */
+function scanCalendar_(cal) {
+  const now = Date.now();
+  const list = cal.getEvents(new Date(now - 730 * 86400000), new Date(now + 1095 * 86400000));
+  const seen = {};
+  const out = [];
+  list.forEach((e) => {
+    const gid = e.getId();
+    if (seen[gid]) return;
+    seen[gid] = true;
+    const recurring = e.isRecurringEvent();
+    const src = recurring ? e.getEventSeries() : e;
+    out.push({ gid: gid, appId: src.getTag('smarthomeId') || null, sig: src.getTag('smarthomeSig') || null, item: src, recurring: recurring });
   });
-  props.deleteProperty('MIRROR_SIG');
+  return out;
 }
 
-function removeGoogle_(cal, m) {
-  try {
-    if (m.t === 's') { const s = cal.getEventSeriesById(m.g); if (s) s.deleteEventSeries(); }
-    else { const e = cal.getEventById(m.g); if (e) e.deleteEvent(); }
-  } catch (e) { /* juz usuniete w Google */ }
+function deleteFound_(f) {
+  if (!f) return;
+  try { if (f.recurring) f.item.deleteEventSeries(); else f.item.deleteEvent(); } catch (e) { /* juz usuniete */ }
 }
+
+/** Recznie: sprzatanie duplikatow teraz (to samo robi kazda synchronizacja). */
+function posprzataj() { synchronizuj(); Logger.log('Posprzątane.'); }
 
 function toDate_(p) { return new Date(p.y, p.m - 1, p.d, p.h || 0, p.mi || 0); }
 
 function createGoogle_(cal, spec) {
   const opts = { description: spec.description };
   let item;
-  let series = false;
   if (spec.recurrence) {
     const rec = CalendarApp.newRecurrence();
     let rule;
@@ -182,14 +189,13 @@ function createGoogle_(cal, spec) {
     item = spec.allDay && !spec.multiDay
       ? cal.createAllDayEventSeries(spec.title, toDate_(spec.start), rec, opts)
       : cal.createEventSeries(spec.title, toDate_(spec.start), toDate_(spec.end), rec, opts);
-    series = true;
   } else if (spec.allDay) {
     item = cal.createAllDayEvent(spec.title, toDate_(spec.start), toDate_(spec.end), opts); // koniec wylacznie
   } else {
     item = cal.createEvent(spec.title, toDate_(spec.start), toDate_(spec.end), opts);
   }
   if (spec.color) item.setColor(spec.color);
-  return { id: item.getId(), series: series };
+  return item;
 }
 
 // ======================= Google → aplikacja =======================
@@ -221,6 +227,26 @@ function pullFromGoogle_(cfg) {
 }
 
 // ======================= czyste funkcje (testowane w repozytorium) =======================
+
+/** Plan synchronizacji. found: [{ gid, appId, sig }] (stan Google), wanted: { appId: sig } (stan aplikacji).
+ *  Zostaje dokladnie jedno aktualne wydarzenie na appId — zawsze to o najmniejszym gid, zeby kilka
+ *  kopii skryptu wybralo to samo i nie kasowalo sobie nawzajem. */
+function planSync(found, wanted) {
+  const remove = [];
+  const create = [];
+  const byApp = {};
+  found.forEach((f) => {
+    if (!f.appId || !Object.prototype.hasOwnProperty.call(wanted, f.appId)) { remove.push(f.gid); return; }
+    (byApp[f.appId] = byApp[f.appId] || []).push(f);
+  });
+  Object.keys(wanted).forEach((appId) => {
+    const list = (byApp[appId] || []).slice().sort((a, b) => (a.gid < b.gid ? -1 : a.gid > b.gid ? 1 : 0));
+    const keep = list.filter((f) => f.sig === wanted[appId])[0];
+    list.forEach((f) => { if (f !== keep) remove.push(f.gid); });
+    if (!keep) create.push(appId);
+  });
+  return { remove: remove, create: create };
+}
 
 function parseConfig(text) {
   let c;
