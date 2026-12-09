@@ -1,5 +1,7 @@
-// Zadania: [{ id, name, tasks: [{ id, text, done }] }]
+// Zadania: [{ id, name, tasks: [{ id, text, done, remind? }] }]
 // (ten sam format co dotad w bazie pod "todo_lists")
+// remind: { from: "YYYY-MM-DD", by: uid } — codzienne przypomnienie od dnia `from` dla osoby `by`,
+// az zadanie zostanie odhaczone (wysyla je skrypt Google, tools/google-calendar-sync.gs).
 
 import { asArray, clone, uid } from "../lib/util.js";
 
@@ -13,7 +15,12 @@ export function normalizeTodoLists(raw) {
       // wywalala caly ekran po odswiezeniu strony.
       tasks: asArray(l.tasks)
         .filter((t) => t && typeof t === "object")
-        .map((t) => ({ id: String(t.id || uid("task_")), text: String(t.text ?? ""), done: !!t.done })),
+        .map((t) => {
+          const task = { id: String(t.id || uid("task_")), text: String(t.text ?? ""), done: !!t.done };
+          const r = t.remind;
+          if (r && typeof r === "object" && /^\d{4}-\d{2}-\d{2}$/.test(r.from || "") && typeof r.by === "string" && r.by) task.remind = { from: r.from, by: r.by };
+          return task;
+        }),
     }));
 }
 
@@ -36,12 +43,20 @@ export function deleteList(lists, listId) {
   return clone(lists).filter((l) => l.id !== listId);
 }
 
-export function addTask(lists, listId, text, id = uid("task_")) {
+export function addTask(lists, listId, text, id = uid("task_"), remind = null) {
   const next = clone(lists);
   const list = next.find((l) => l.id === listId);
   if (!list) return next;
-  list.tasks.push({ id, text: text.trim(), done: false });
+  list.tasks.push({ id, text: text.trim(), done: false, ...(remind ? { remind } : {}) });
   return next;
+}
+
+/** Wlacz (remind = { from, by }) albo wylacz (null) codzienne przypomnienie. */
+export function setReminder(lists, listId, taskId, remind) {
+  return mapTask(lists, listId, taskId, (t) => {
+    const { remind: _old, ...rest } = t;
+    return remind ? { ...rest, remind } : rest;
+  });
 }
 
 /** Dodaj zadanie do listy o danej nazwie; utworz liste, jesli jej nie ma

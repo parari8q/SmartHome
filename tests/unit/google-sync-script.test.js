@@ -7,14 +7,16 @@ import vm from "node:vm";
 const code = readFileSync(new URL("../../tools/google-calendar-sync.gs", import.meta.url), "utf8");
 const sb = {};
 vm.createContext(sb);
-vm.runInContext(code + "\n;this.__ = { parseConfig, eventSpec, mirrorEvent, colorFor, toList, addDaysKey, planSync };", sb);
+vm.runInContext(code + "\n;this.__ = { parseConfig, eventSpec, mirrorEvent, colorFor, toList, addDaysKey, planSync, shouldRemind, dueReminders, reminderNotification };", sb);
 const G = sb.__;
 const plain = (o) => JSON.parse(JSON.stringify(o));
 const ctx = { order: ["aaa", "bbb"], names: { aaa: "Ja", bbb: "Ola" } };
 
 test("konfiguracja: wymagane pola i bezpieczny adres bazy", () => {
   const ok = { apiKey: "k", dbUrl: "https://x.firebasedatabase.app/", refreshToken: "r", uid: "u", base: "groups/g/data", gid: "g", name: "Ja" };
-  assert.deepEqual(plain(G.parseConfig(JSON.stringify(ok))), { ...ok, dbUrl: "https://x.firebasedatabase.app" });
+  assert.deepEqual(plain(G.parseConfig(JSON.stringify(ok))), { ...ok, dbUrl: "https://x.firebasedatabase.app", appUrl: null });
+  assert.equal(G.parseConfig(JSON.stringify({ ...ok, appUrl: "https://a.github.io/SmartHome/dashboard.html" })).appUrl, "https://a.github.io/SmartHome/dashboard.html");
+  assert.equal(G.parseConfig(JSON.stringify({ ...ok, appUrl: "javascript:x" })).appUrl, null);
   assert.throws(() => G.parseConfig("{"), /uszkodzona/);
   assert.throws(() => G.parseConfig(JSON.stringify({ ...ok, refreshToken: "" })), /refreshToken/);
   assert.throws(() => G.parseConfig(JSON.stringify({ ...ok, dbUrl: "https://evil.com/x?y" })), /adres bazy/);
@@ -73,4 +75,31 @@ test("plan synchronizacji: duplikaty, stare wydarzenia bez znacznika, zmiany i u
   // dwie kopie skryptu widza to samo -> ten sam wybor, nic nie znika na zmiane
   assert.deepEqual(plain(G.planSync([{ gid: "x2", appId: "a", sig: "s" }, { gid: "x1", appId: "a", sig: "s" }], { a: "s" })), { remove: ["x2"], create: [] });
   assert.deepEqual(plain(G.planSync([], {})), { remove: [], create: [] });
+});
+
+test("przypomnienia: kiedy wysłać, czyje zadania, treść i link", () => {
+  assert.equal(G.shouldRemind(9, {}, null, "2026-12-10"), true);
+  assert.equal(G.shouldRemind(8, {}, null, "2026-12-10"), false);           // przed 9:00
+  assert.equal(G.shouldRemind(15, {}, "2026-12-10", "2026-12-10"), false);  // juz dzis wyslane
+  assert.equal(G.shouldRemind(7, { remindHour: 7 }, "2026-12-09", "2026-12-10"), true);
+  assert.equal(G.shouldRemind(12, { notify: { remind: false } }, null, "2026-12-10"), false);
+  const lists = [
+    { id: "dom", name: "Dom", tasks: [
+      { id: "a", text: "Rachunek za prąd", done: false, remind: { from: "2026-12-09", by: "u1" } },
+      { id: "b", text: "Zrobione", done: true, remind: { from: "2026-12-01", by: "u1" } },
+      { id: "c", text: "Od jutra", done: false, remind: { from: "2026-12-11", by: "u1" } },
+      { id: "d", text: "Cudze", done: false, remind: { from: "2026-12-01", by: "u2" } },
+      { id: "e", text: "Bez dzwonka", done: false },
+    ] },
+    { id: "auto", name: "Auto", tasks: { 0: { id: "f", text: "Przegląd", done: false, remind: { from: "2026-12-10", by: "u1" } } } },
+  ];
+  const due = plain(G.dueReminders(lists, "u1", "2026-12-10"));
+  assert.deepEqual(due.map((d) => d.text), ["Rachunek za prąd", "Przegląd"]);
+  const msg = plain(G.reminderNotification(due, "https://x/app.html"));
+  assert.deepEqual(msg, { title: "Przypomnienie: 2 zadania do zrobienia", message: "• Rachunek za prąd (Dom)\n• Przegląd (Auto)", tags: ["memo"], priority: 4, click: "https://x/app.html?otworz=zadania" });
+  const one = plain(G.reminderNotification(due.slice(0, 1), "https://x/app.html"));
+  assert.equal(one.title, "Przypomnienie: 1 zadanie do zrobienia");
+  assert.equal(one.click, "https://x/app.html?otworz=zadania&lista=dom&wpis=a");
+  assert.equal(G.reminderNotification([], "u"), null);
+  assert.match(plain(G.reminderNotification(Array.from({ length: 12 }, (_, i) => ({ text: "z" + i, listId: "l" })), "u")).title, /12 zadań/);
 });

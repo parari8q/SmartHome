@@ -4,7 +4,9 @@
  * Działa na Twoim koncie Google (script.google.com), co 10 minut, także gdy aplikacja jest zamknięta:
  *   • wydarzenia z aplikacji (całej grupy) → kalendarz „SmartHome” w Twoim Google,
  *     kolor wydarzenia = osoba (taki sam jak w aplikacji, na ile pozwalają kolory Google),
- *   • wydarzenia z Twojego głównego Kalendarza Google → widoczne w aplikacji (tylko do odczytu).
+ *   • wydarzenia z Twojego głównego Kalendarza Google → widoczne w aplikacji (tylko do odczytu),
+ *   • raz dziennie (o godzinie z Ustawień aplikacji) przypomnienie przez ntfy o Twoich niezrobionych
+ *     zadaniach z dzwonkiem.
  *
  * Instalacja:
  *   1. W aplikacji: Ustawienia → Kalendarz Google → „Skopiuj konfigurację”.
@@ -21,6 +23,8 @@ const CAL_NAME = 'SmartHome';
 const DAYS_BACK = 7;      // ile dni wstecz kopiować wydarzenia z Google do aplikacji
 const DAYS_AHEAD = 120;   // ile dni naprzód
 const MAX_MIRROR = 400;
+const APP_URL = 'https://parari8q.github.io/SmartHome/dashboard.html';
+const NTFY = 'https://ntfy.sh';
 
 // kolory osób jak w aplikacji (kolejność = posortowane uid członków grupy) → kolory wydarzeń Google
 const PERSON_GOOGLE_COLORS = ['7', '4', '5', '1', '3', '6']; // Peacock, Flamingo, Banana, Lavender, Grape, Tangerine
@@ -50,6 +54,7 @@ function synchronizuj() {
     const ctx = groupContext_(cfg);
     pushToGoogle_(cfg, ctx);
     pullFromGoogle_(cfg);
+    remindTasks_(cfg, ctx);
   } finally {
     lock.releaseLock();
   }
@@ -102,7 +107,7 @@ function groupContext_(cfg) {
   const profiles = db_(cfg, 'groups/' + cfg.gid + '/profiles') || {};
   const names = {};
   Object.keys(profiles).forEach((uid) => { names[uid] = (profiles[uid] && profiles[uid].name) || ''; });
-  return { order: Object.keys(members).sort(), names: names };
+  return { order: Object.keys(members).sort(), names: names, profiles: profiles };
 }
 
 // ======================= aplikacja → Google =======================
@@ -226,7 +231,60 @@ function pullFromGoogle_(cfg) {
   props.setProperty('MIRROR_AT', String(Date.now()));
 }
 
+// ======================= przypomnienia o zadaniach =======================
+
+function remindTasks_(cfg, ctx) {
+  const me = (ctx.profiles || {})[cfg.uid];
+  if (!me || !me.ntfyTopic) return; // bez grupy/tematu ntfy nie ma dokad wyslac
+  const tz = Session.getScriptTimeZone();
+  const now = new Date();
+  const today = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  const hour = Number(Utilities.formatDate(now, tz, 'H'));
+  const props = PropertiesService.getScriptProperties();
+  if (!shouldRemind(hour, me, props.getProperty('REMIND_DATE'), today)) return;
+  const lists = toList(db_(cfg, cfg.base + '/todo_lists'));
+  const msg = reminderNotification(dueReminders(lists, cfg.uid, today), cfg.appUrl || APP_URL);
+  if (msg) {
+    const res = UrlFetchApp.fetch(NTFY, { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      payload: JSON.stringify(Object.assign({ topic: me.ntfyTopic }, msg)) });
+    if (res.getResponseCode() >= 300) return; // sprobuj przy nastepnej synchronizacji
+  }
+  props.setProperty('REMIND_DATE', today);
+}
+
 // ======================= czyste funkcje (testowane w repozytorium) =======================
+
+/** Czy teraz wyslac dzisiejsze przypomnienie (raz dziennie, od wybranej godziny). */
+function shouldRemind(hour, profile, lastDate, today) {
+  if (profile.notify && profile.notify.remind === false) return false;
+  const at = Number.isInteger(profile.remindHour) && profile.remindHour >= 0 && profile.remindHour <= 23 ? profile.remindHour : 9;
+  return lastDate !== today && hour >= at;
+}
+
+/** Niezrobione zadania z przypomnieniem dla osoby uid, ktorych dzien startu juz minal. */
+function dueReminders(lists, uid, today) {
+  const out = [];
+  toList(lists).forEach((l) => {
+    toList(l && l.tasks).forEach((t) => {
+      if (!t || t.done || !t.remind || t.remind.by !== uid || !(t.remind.from <= today)) return;
+      out.push({ text: String(t.text || ''), listId: String(l.id || ''), listName: String(l.name || ''), taskId: String(t.id || '') });
+    });
+  });
+  return out;
+}
+
+/** Jedno zbiorcze powiadomienie (albo null, gdy nie ma o czym przypominac). */
+function reminderNotification(items, appUrl) {
+  if (!items.length) return null;
+  const n = items.length;
+  const lists = items.map((i) => i.listId).filter((v, i, a) => a.indexOf(v) === i);
+  let click = appUrl + '?otworz=zadania';
+  if (lists.length === 1) click += '&lista=' + encodeURIComponent(lists[0]) + (n === 1 ? '&wpis=' + encodeURIComponent(items[0].taskId) : '');
+  const shown = items.slice(0, 8).map((i) => '• ' + i.text + (lists.length > 1 && i.listName ? ' (' + i.listName + ')' : ''));
+  if (n > 8) shown.push('i ' + (n - 8) + ' więcej');
+  const word = n === 1 ? 'zadanie' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? 'zadania' : 'zadań';
+  return { title: 'Przypomnienie: ' + n + ' ' + word + ' do zrobienia', message: shown.join('\n'), tags: ['memo'], priority: 4, click: click };
+}
 
 /** Plan synchronizacji. found: [{ gid, appId, sig }] (stan Google), wanted: { appId: sig } (stan aplikacji).
  *  Zostaje dokladnie jedno aktualne wydarzenie na appId — zawsze to o najmniejszym gid, zeby kilka
@@ -253,7 +311,8 @@ function parseConfig(text) {
   try { c = JSON.parse(String(text).trim()); } catch (e) { throw new Error('Konfiguracja jest uszkodzona — skopiuj ją z aplikacji jeszcze raz.'); }
   ['apiKey', 'dbUrl', 'refreshToken', 'uid', 'base'].forEach((k) => { if (!c || typeof c[k] !== 'string' || !c[k]) throw new Error('W konfiguracji brakuje pola „' + k + '”.'); });
   if (!/^https:\/\/[a-z0-9.-]+$/i.test(c.dbUrl.replace(/\/$/, ''))) throw new Error('Nieprawidłowy adres bazy w konfiguracji.');
-  return { apiKey: c.apiKey, dbUrl: c.dbUrl.replace(/\/$/, ''), refreshToken: c.refreshToken, uid: c.uid, base: c.base, gid: c.gid || null, name: c.name || '' };
+  const appUrl = typeof c.appUrl === 'string' && /^https:\/\/[^\s?#]+$/.test(c.appUrl) ? c.appUrl : null;
+  return { apiKey: c.apiKey, dbUrl: c.dbUrl.replace(/\/$/, ''), refreshToken: c.refreshToken, uid: c.uid, base: c.base, gid: c.gid || null, name: c.name || '', appUrl: appUrl };
 }
 
 function toList(v) {

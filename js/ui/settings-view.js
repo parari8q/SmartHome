@@ -130,6 +130,15 @@ function groupSection() {
           h("input", { type: "checkbox", dataset: { cat: key }, checked: (me.notify || G.DEFAULT_NOTIFY)[key] !== false,
             onchange: (e) => run(() => G.updateMyProfile({ notify: { ...G.DEFAULT_NOTIFY, ...(me.notify || {}), [key]: e.target.checked } })) }),
           h("span", { class: "row-title" }, c.label)))),
+      h("div", { class: "field-label" }, "Przypomnienia o zadaniach z dzwonkiem"),
+      h("div", { class: "notify-prefs" },
+        h("label", { class: "check-row row" },
+          h("input", { type: "checkbox", id: "remind-on", checked: (me.notify || {}).remind !== false,
+            onchange: (e) => run(() => G.updateMyProfile({ notify: { ...G.DEFAULT_NOTIFY, ...(me.notify || {}), remind: e.target.checked } })) }),
+          h("span", { class: "row-title" }, "Codziennie, aż odhaczę"),
+          h("select", { id: "remind-hour", "aria-label": "Godzina przypomnienia", onchange: (e) => run(() => G.updateMyProfile({ remindHour: Number(e.target.value) }), "Zapisano godzinę") },
+            Array.from({ length: 18 }, (_, i) => i + 5).map((hr) => h("option", { value: String(hr), selected: (Number.isInteger(me.remindHour) ? me.remindHour : 9) === hr }, `${hr}:00`))))),
+      h("p", { class: "hint" }, "Przypomnienia wysyła skrypt z sekcji „Kalendarz Google” — musi być zainstalowany w najnowszej wersji (po aktualizacji aplikacji skopiuj kod skryptu jeszcze raz)."),
       h("button", { type: "button", class: "btn btn-ghost btn-sm", id: "ntfy-test",
         onclick: () => sendTestNotification(me.ntfyTopic).then(() => toast("Wysłano — sprawdź telefon"), () => toast("Nie udało się wysłać")) }, "Wyślij testowe powiadomienie"))
       : null,
@@ -225,7 +234,7 @@ export function googleSyncConfig() {
   const space = currentSpace();
   const g = G.currentGroup();
   const name = g?.profiles?.[auth.uid]?.name || (auth.email || "").split("@")[0];
-  return JSON.stringify({ apiKey: FIREBASE_API_KEY, dbUrl: FIREBASE_DB_URL, refreshToken: auth.session?.refreshToken || "", uid: auth.uid, base: space.base, gid: space.gid || null, name });
+  return JSON.stringify({ apiKey: FIREBASE_API_KEY, dbUrl: FIREBASE_DB_URL, refreshToken: auth.session?.refreshToken || "", uid: auth.uid, base: space.base, gid: space.gid || null, name, appUrl: location.origin + location.pathname });
 }
 
 function syncAgo(ts) {
