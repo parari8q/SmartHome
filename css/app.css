@@ -7,6 +7,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: dark; /* natywne pola (data, godzina) w ciemnym stylu */
   --bg: #101216;          /* tlo */
   --surface: #1a1d23;     /* karty */
   --surface-2: #232730;   /* elementy na kartach */
@@ -710,3 +711,16 @@ body:has(.login-backdrop) .tabbar { visibility: hidden; }
 .gen-card .chip { background: var(--surface-2); }
 .google-note { padding: 12px 20px 0; }
 .sheet-actions-1 { grid-template-columns: 1fr; }
+
+/* zadania: przypomnienia */
+.remind-toggle { flex: none; width: 48px; height: 48px; border-radius: var(--radius-sm); background: var(--surface); color: var(--text-2); }
+.remind-toggle.active, .remind-btn.active { color: var(--warn); }
+.remind-toggle.active { background: #2a2418; }
+.remind-toggle[hidden] { display: none; }
+.remind-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px max(12px, calc((100% - 740px) / 2)) 0; font-size: 15px; color: var(--text-2); }
+.remind-row[hidden] { display: none; }
+.remind-row .icon svg { width: 18px; height: 18px; color: var(--warn); }
+.remind-row input[type="date"] { width: auto; min-height: 40px; padding: 0 10px; background: var(--surface); }
+.remind-sub { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
+.remind-sub .icon svg { width: 14px; height: 14px; }
+.remind-btn svg { width: 20px; height: 20px; }

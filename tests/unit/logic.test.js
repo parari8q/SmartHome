@@ -165,3 +165,15 @@ test("util: escapeHtml, plural, asArray", () => {
     ["zadanie", "zadania", "zadań", "zadań", "zadania", "zadań"]);
   assert.deepEqual(asArray({ 1: "b", 0: "a" }), ["a", "b"]);
 });
+
+import { setReminder as _setReminder, addTask as _addTask, normalizeTodoLists as _norm, toggleTask as _toggle } from "../../js/logic/todo.js";
+test("zadania: przypomnienie przy dodawaniu, włączanie/wyłączanie, normalizacja", () => {
+  let l = _norm([{ id: "l", name: "Dom", tasks: [] }]);
+  l = _addTask(l, "l", "Rachunek", "t1", { from: "2026-12-10", by: "u1" });
+  assert.deepEqual(l[0].tasks[0], { id: "t1", text: "Rachunek", done: false, remind: { from: "2026-12-10", by: "u1" } });
+  l = _toggle(l, "l", "t1");
+  assert.deepEqual(l[0].tasks[0].remind, { from: "2026-12-10", by: "u1" }); // odhaczenie nie kasuje (skrypt pomija zrobione)
+  l = _setReminder(l, "l", "t1", null);
+  assert.equal("remind" in l[0].tasks[0], false);
+  assert.equal(_norm([{ id: "l", name: "x", tasks: [{ id: "a", text: "a", remind: { from: "zle", by: "u" } }] }])[0].tasks[0].remind, undefined);
+});
