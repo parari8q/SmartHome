@@ -1,5 +1,6 @@
 import { h, ICONS } from "../lib/dom.js";
 import { openView, closeMenu } from "./router.js";
+import { openReport } from "./report.js";
 
 const TILES = [
   { id: "recipes", label: "Przepisy", icon: "recipes", color: "#5c9e4c" },
@@ -8,6 +9,7 @@ const TILES = [
   { id: "calendar", label: "Kalendarz", icon: "calendar", color: "#d9952f" },
   { id: "home", label: "Pogoda", icon: "weather", color: "#3b7bc4", open: () => closeMenu() },
   { id: "settings", label: "Ustawienia", icon: "settings", color: "#5b6270" },
+  { id: "report", label: "Zgłoś błąd", icon: "bug", color: "#c4553b", open: () => { closeMenu(); openReport(); } },
 ];
 
 export function renderMenu() {
