@@ -3,7 +3,7 @@
 // pozwalaja czytac tylko wlascicielowi), a bez logowania tylko na tym urzadzeniu.
 
 import { auth, dbGet, dbPut } from "../db.js";
-import { pickGeminiModel, extractJson, AiError } from "../logic/ai-utils.js";
+import { rankGeminiModels, extractJson, AiError } from "../logic/ai-utils.js";
 
 export { AiError };
 
@@ -57,20 +57,21 @@ function friendly(status, provider, text = "") {
   }
   if (status === 401 || status === 403) return "Klucz API jest nieprawidłowy albo nie ma uprawnień — sprawdź go w Ustawieniach → AI." + tail;
   if (status === 429) return provider === "gemini" ? "Wyczerpany limit Gemini — spróbuj za chwilę (darmowy limit odnawia się co minutę i co dzień)." : "Za dużo zapytań albo brak środków na koncie Anthropic.";
-  if (status >= 500) return "Serwer AI ma chwilowe problemy — spróbuj ponownie.";
+  if (status >= 500) return "Serwer AI ma chwilowe problemy — spróbuj ponownie za chwilę." + tail;
   return `AI zwróciło błąd (HTTP ${status})${tail}.`;
 }
 
-async function geminiModel(key) {
+async function geminiModels(key) {
   const c = localStorage.getItem(MODEL_CACHE);
-  if (c) { try { const { model, at } = JSON.parse(c); if (Date.now() - at < 86400000) return model; } catch { /* ignore */ } }
+  if (c) { try { const { models, at } = JSON.parse(c); if (Array.isArray(models) && models.length && Date.now() - at < 86400000) return models; } catch { /* ignore */ } }
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`);
   if (!res.ok) throw new AiError(friendly(res.status, "gemini", await res.text().catch(() => "")));
-  const model = pickGeminiModel((await res.json()).models || []);
-  if (!model) throw new AiError("Nie znalazłem modelu Gemini Flash dla tego klucza.");
-  localStorage.setItem(MODEL_CACHE, JSON.stringify({ model, at: Date.now() }));
-  return model;
+  const models = rankGeminiModels((await res.json()).models || []);
+  if (!models.length) throw new AiError("Nie znalazłem modelu Gemini Flash dla tego klucza.");
+  localStorage.setItem(MODEL_CACHE, JSON.stringify({ models, at: Date.now() }));
+  return models;
 }
+const geminiModel = async (key) => (await geminiModels(key))[0];
 
 /** Zapytanie o JSON. schema: JSON Schema (Gemini dostaje go wprost, Claude w opisie). */
 export async function generateJson({ provider, key, system, prompt, schema, signal }) {
@@ -140,21 +141,31 @@ const LINK_FORMAT = 'Odpowiedz wyłącznie obiektem JSON: {"found": true|false, 
 export async function recipeFromUrl({ provider, key, url, signal }) {
   if (!key) throw new AiError("Najpierw dodaj klucz Gemini w Ustawieniach → AI.");
   if (provider !== "gemini") throw new AiError("Przepis z linku działa z kluczem Gemini — zmień dostawcę AI w Ustawieniach.");
-  const model = await geminiModel(key);
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST", signal,
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: LINK_SYSTEM }] },
-      contents: [{ role: "user", parts: [{ text: `Strona z przepisem: ${url}\n\n${LINK_FORMAT}` }] }],
-      tools: [{ url_context: {} }],
-      generationConfig: { temperature: 0.2 },
-    }),
-  });
-  if (!res.ok) {
+  // Najnowszy model bywa przeciazony (503) albo nie obsluguje url_context —
+  // wtedy probujemy kolejnych modeli Flash z listy.
+  const models = (await geminiModels(key)).slice(0, 3);
+  let res = null, lastErr = null;
+  for (const model of models) {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST", signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: LINK_SYSTEM }] },
+        contents: [{ role: "user", parts: [{ text: `Strona z przepisem: ${url}\n\n${LINK_FORMAT}` }] }],
+        tools: [{ url_context: {} }],
+        generationConfig: { temperature: 0.2 },
+      }),
+    });
+    if (res.ok) break;
+    const text = await res.text().catch(() => "");
+    lastErr = new AiError(friendly(res.status, provider, text));
     if (res.status === 404) localStorage.removeItem(MODEL_CACHE);
-    throw new AiError(friendly(res.status, provider, await res.text().catch(() => "")));
+    const tryNext = res.status >= 500 || res.status === 404 || (res.status === 429 && !/quota/i.test(text)) ||
+      (res.status === 400 && /url_context|url context|tool/i.test(text) && !/api[_ ]?key/i.test(text));
+    if (!tryNext) throw lastErr;
+    res = null;
   }
+  if (!res) throw lastErr || new AiError("Brak dostępnego modelu Gemini.");
   const body = await res.json();
   const cand = body.candidates?.[0] || {};
   const meta = (cand.urlContextMetadata || cand.url_context_metadata)?.urlMetadata || [];
