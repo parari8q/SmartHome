@@ -1,5 +1,7 @@
 // Start aplikacji.
 
+import "./ui/report.js"; // najpierw: zbiera bledy strony do zgloszen
+
 import { connectAll, onSyncStatus, onAuthRequired, onSpaceChange } from "./store.js";
 import { clearShoppingHistory } from "./shopping-history.js";
 import { showLogin } from "./ui/login.js";

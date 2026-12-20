@@ -62,6 +62,7 @@ export async function openApp(page, { spotifyTokens = null, weatherFail = false,
   await mockFirebaseAuth(page);
   await page.route(/fonts\.(googleapis|gstatic)\.com|cdnjs\.cloudflare\.com/, (r) => r.abort());
   await page.route(/api\.open-meteo\.com/, (r) => (weatherFail ? r.fulfill({ status: 500 }) : r.fulfill({ json: WEATHER })));
+  await page.route(/firestore\.googleapis\.com/, (r) => r.fulfill({ json: {} })); // zgloszenia bledow
   await page.route(/api\.github\.com/, (r) => r.fulfill({ json: [{ type: "file", name: "chihuahua1.jpg", download_url: "/Pieski/chihuahua1.jpg" }] }));
 
   await page.goto("/dashboard.html");

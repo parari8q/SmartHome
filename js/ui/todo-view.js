@@ -2,7 +2,7 @@
 
 import { store } from "../store.js";
 import * as T from "../logic/todo.js";
-import { h, clear, ICONS, iconButton, emptyState, confirmDialog, inputBar } from "../lib/dom.js";
+import { h, clear, ICONS, iconButton, emptyState, confirmDialog, promptDialog, inputBar, toast } from "../lib/dom.js";
 import { plural, uid } from "../lib/util.js";
 import { registerView } from "./router.js";
 import { notifyGroup } from "../notify.js";
@@ -14,6 +14,16 @@ let bar;
 
 const lists = () => store.todo.value;
 const save = (next) => store.todo.set("", next);
+
+/** Zmiana nazwy kategorii (listy). Nazwa musi byc unikalna, bo po niej
+ *  polecenia glosowe znajduja liste ("dodaj ... w kategorii dom"). */
+async function renameCategory(l) {
+  const name = await promptDialog("Nowa nazwa kategorii", { value: l.name, okLabel: "Zapisz" });
+  if (!name || name === l.name) return;
+  const other = T.findListByName(lists(), name);
+  if (other && other.id !== l.id) { toast(`Kategoria „${name}” już istnieje`); return; }
+  save(T.renameList(lists(), l.id, name));
+}
 
 function render() {
   if (!shell) return;
@@ -36,6 +46,7 @@ function render() {
         h("span", { class: "row-main" }, h("span", { class: "row-title" }, l.name),
           h("span", { class: "row-sub" }, l.tasks.length ? `${open} ${plural(open, "otwarte", "otwarte", "otwartych")} z ${l.tasks.length}` : "pusta")),
         h("span", { class: "badge" + (open ? "" : " badge-muted") }, String(open)),
+        iconButton("edit", "Zmień nazwę " + l.name, (e) => { e.stopPropagation(); renameCategory(l); }, "icon-btn icon-btn-subtle"),
         iconButton("trash", "Usuń listę " + l.name, async (e) => {
           e.stopPropagation();
           const n = l.tasks.length;
@@ -49,7 +60,9 @@ function render() {
   shell.setTitle(list.name);
   bar.input.placeholder = "Nowa pozycja…";
   const done = list.tasks.filter((t) => t.done).length;
-  shell.setActions(done ? h("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => save(T.clearDone(lists(), list.id)) }, `Usuń odhaczone (${done})`) : null);
+  shell.setActions(
+    iconButton("edit", "Zmień nazwę kategorii", () => renameCategory(list), "icon-btn icon-btn-subtle"),
+    done ? h("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => save(T.clearDone(lists(), list.id)) }, `Usuń odhaczone (${done})`) : null);
 
   if (!list.tasks.length) return clear(shell.body, emptyState("Ta lista jest pusta — dodaj pierwszą pozycję na dole."));
 

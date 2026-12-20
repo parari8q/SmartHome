@@ -40,7 +40,7 @@ test("menu: wszystkie kafelki otwierają właściwe widoki, wstecz wraca", async
   await page.locator("#menu-btn").click();
   await page.locator(".tile", { hasText: "Pogoda" }).click();
   await expect(page.locator("#menu")).not.toHaveClass(/open/);
-  await expect(page.locator(".tile")).toHaveCount(6);
+  await expect(page.locator(".tile")).toHaveCount(7);
   for (const gone of ["YouTube", "Spotify", "Witaminy"]) await expect(page.locator(".tile", { hasText: gone })).toHaveCount(0);
 });
 

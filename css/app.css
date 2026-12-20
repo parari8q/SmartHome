@@ -710,3 +710,19 @@ body:has(.login-backdrop) .tabbar { visibility: hidden; }
 .gen-card .chip { background: var(--surface-2); }
 .google-note { padding: 12px 20px 0; }
 .sheet-actions-1 { grid-template-columns: 1fr; }
+
+/* ----- Zgłoś błąd ----- */
+#report-sheet textarea { min-height: 110px; }
+.report-row { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.report-status { margin-right: auto; font-size: 15px; color: var(--accent); }
+.report-status.err { color: var(--danger); }
+.report-list { display: flex; flex-direction: column; gap: 8px; }
+.report-item { background: var(--surface-2); border-radius: 14px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+.report-meta { font-size: 13px; color: var(--text-2); }
+.report-badge { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 6px; padding: 1px 7px; margin-right: 8px; background: var(--surface-3); }
+.s-naprawione .report-badge { background: #1d3320; color: #8fd19e; }
+.s-w-trakcie .report-badge { background: #172a3d; color: var(--accent); }
+.s-nie-blad .report-badge { background: #3a2f16; color: #e8c06a; }
+.report-text { white-space: pre-line; font-size: 15px; }
+.report-answer { font-size: 15px; color: var(--text-2); }
+.report-answer b { color: var(--text); }
