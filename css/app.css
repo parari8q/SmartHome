@@ -299,7 +299,7 @@ html[data-layout="portrait"] .today-panel { align-self: start; overflow: visible
 .input-bar { display: flex; gap: 8px; align-items: center; }
 .input-bar input[type="text"], .input-bar input:not([type]) { flex: 1; min-width: 0; }
 
-input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="time"], input:not([type]), textarea, select {
+input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="time"], input[type="url"], input:not([type]), textarea, select {
   width: 100%; min-height: 52px; padding: 12px 16px; font-size: 17px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm);
   outline: none; transition: border-color 0.2s ease, background 0.2s ease;
@@ -567,6 +567,8 @@ button.day:hover:not(.selected) { background: var(--surface-2); }
 .import-title { font-size: 15px; font-weight: 600; color: var(--text-2); }
 .import-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .import-btn { display: flex; align-items: center; gap: 12px; padding: 14px; min-height: 64px; border-radius: 14px; background: var(--surface-2); cursor: pointer; text-align: left; transition: background 0.15s ease; }
+.import-buttons .import-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.link-box input { width: 100%; }
 .import-btn:hover { background: var(--surface-3); }
 .import-btn .icon svg { width: 26px; height: 26px; color: var(--accent); }
 .import-btn b { display: block; font-size: 16px; font-weight: 600; }
