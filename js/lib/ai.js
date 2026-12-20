@@ -43,12 +43,22 @@ export async function saveAiSettings(value) {
 }
 
 
+/** Krotki powod od Google/Anthropic (np. "API key expired"), zeby bylo wiadomo, co poprawic. */
+function reason(text) {
+  try { const j = JSON.parse(text); return String(j.error?.message || j.error?.status || "").slice(0, 160); } catch { return ""; }
+}
+
 function friendly(status, provider, text = "") {
-  if (status === 400 && /api[_ ]?key/i.test(text)) return "Klucz API jest nieprawidłowy — sprawdź go w Ustawieniach.";
-  if (status === 401 || status === 403) return "Klucz API jest nieprawidłowy albo nie ma uprawnień — sprawdź go w Ustawieniach.";
+  const why = reason(text);
+  const tail = why ? ` (${why})` : "";
+  if (status === 400 && /api[_ ]?key/i.test(text)) {
+    if (/expired|revoked|deleted/i.test(text)) return "Klucz API wygasł albo został usunięty — wklej nowy klucz w Ustawieniach → AI." + tail;
+    return "Klucz API jest nieprawidłowy — wklej go ponownie w Ustawieniach → AI." + tail;
+  }
+  if (status === 401 || status === 403) return "Klucz API jest nieprawidłowy albo nie ma uprawnień — sprawdź go w Ustawieniach → AI." + tail;
   if (status === 429) return provider === "gemini" ? "Wyczerpany limit Gemini — spróbuj za chwilę (darmowy limit odnawia się co minutę i co dzień)." : "Za dużo zapytań albo brak środków na koncie Anthropic.";
   if (status >= 500) return "Serwer AI ma chwilowe problemy — spróbuj ponownie.";
-  return `AI zwróciło błąd (HTTP ${status}).`;
+  return `AI zwróciło błąd (HTTP ${status})${tail}.`;
 }
 
 async function geminiModel(key) {
