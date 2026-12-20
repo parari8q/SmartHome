@@ -115,3 +115,53 @@ export async function testKey({ provider, key }) {
   if (!res.ok) throw new AiError(friendly(res.status, provider));
   return "Claude";
 }
+
+// ----- przepis z linku -------------------------------------------------------
+// Przegladarka nie moze sama pobrac cudzej strony (CORS), wiec strone otwiera
+// Gemini narzedziem url_context. Wynik trafia do formularza do sprawdzenia.
+
+const LINK_SYSTEM = "Wyciągasz przepis kulinarny ze strony internetowej. Używaj WYŁĄCZNIE treści tej strony — niczego nie wymyślaj ani nie uzupełniaj. " +
+  "Jeśli przepis jest w innym języku, przetłumacz go na poprawny polski (miary zostaw jak w oryginale). " +
+  "Każdy składnik z ilością to jeden element listy, każdy krok to jeden element listy (bez numerów). " +
+  "Pomiń reklamy, komentarze i historie autora. Jeśli na stronie nie ma przepisu albo nie udało się jej otworzyć, ustaw found na false.";
+const LINK_FORMAT = 'Odpowiedz wyłącznie obiektem JSON: {"found": true|false, "name": "", "servings": "", "time": "", "ingredients": [""], "steps": [""], "notes": ""}. ' +
+  "servings: sama liczba porcji, time: łączny czas, np. \"45 min\" (puste, jeśli strona ich nie podaje).";
+
+export async function recipeFromUrl({ provider, key, url, signal }) {
+  if (!key) throw new AiError("Najpierw dodaj klucz Gemini w Ustawieniach → AI.");
+  if (provider !== "gemini") throw new AiError("Przepis z linku działa z kluczem Gemini — zmień dostawcę AI w Ustawieniach.");
+  const model = await geminiModel(key);
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST", signal,
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: LINK_SYSTEM }] },
+      contents: [{ role: "user", parts: [{ text: `Strona z przepisem: ${url}\n\n${LINK_FORMAT}` }] }],
+      tools: [{ url_context: {} }],
+      generationConfig: { temperature: 0.2 },
+    }),
+  });
+  if (!res.ok) {
+    if (res.status === 404) localStorage.removeItem(MODEL_CACHE);
+    throw new AiError(friendly(res.status, provider, await res.text().catch(() => "")));
+  }
+  const body = await res.json();
+  const cand = body.candidates?.[0] || {};
+  const meta = (cand.urlContextMetadata || cand.url_context_metadata)?.urlMetadata || [];
+  const opened = meta.some((m) => /SUCCESS/.test(m.urlRetrievalStatus || m.url_retrieval_status || ""));
+  const text = (cand.content?.parts || []).map((p) => p.text || "").join("");
+  if (!text) throw new AiError("AI nie zwróciło odpowiedzi — spróbuj ponownie.");
+  const r = extractJson(text);
+  if (meta.length && !opened) throw new AiError("Nie udało się otworzyć tej strony (może blokuje pobieranie). Spróbuj screena albo wklej tekst.");
+  const list = (v) => (Array.isArray(v) ? v : []).map((s) => String(s).trim()).filter(Boolean);
+  const out = { name: String(r.name || "").trim(), servings: String(r.servings || "").trim(), time: String(r.time || "").trim(),
+    ingredients: list(r.ingredients), steps: list(r.steps), notes: String(r.notes || "").trim() };
+  if (r.found === false || (!out.ingredients.length && !out.steps.length)) throw new AiError("Na tej stronie nie znalazłem przepisu.");
+  return out;
+}
+
+/** Pierwszy adres http(s) z tekstu (np. udostepnionego z przegladarki w telefonie). */
+export function firstUrl(text) {
+  const m = String(text || "").match(/https?:\/\/[^\s<>"']+/);
+  return m ? m[0].replace(/[).,;]+$/, "") : null;
+}

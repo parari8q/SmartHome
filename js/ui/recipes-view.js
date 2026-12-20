@@ -13,7 +13,7 @@ import { h, clear, ICONS, iconButton, emptyState, confirmDialog, promptDialog, t
 import { plural, uid } from "../lib/util.js";
 import { registerView } from "./router.js";
 import { notifyGroup } from "../notify.js";
-import { generateJson, loadAiSettings } from "../lib/ai.js";
+import { generateJson, loadAiSettings, recipeFromUrl, firstUrl } from "../lib/ai.js";
 import * as GEN from "../logic/recipe-gen.js";
 import { aiSetupCard } from "./ai-setup.js";
 
@@ -636,6 +636,41 @@ function renderForm() {
     }
   }
 
+  // ---- z linku (Gemini otwiera strone)
+  const linkInput = h("input", { type: "url", id: "recipe-link", placeholder: "https://… (strona z przepisem)", autocomplete: "off", inputmode: "url" });
+  const linkBtn = h("button", { type: "button", class: "btn btn-primary", id: "recipe-link-go", onclick: () => importLink(linkInput.value) }, "Pobierz przepis");
+  linkInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); importLink(linkInput.value); } });
+  const linkBox = h("div", { class: "raw-box link-box", hidden: true }, linkInput,
+    h("div", { class: "button-row" }, linkBtn, h("button", { type: "button", class: "btn btn-ghost", onclick: () => { linkBox.hidden = true; } }, "Zamknij")),
+    h("p", { class: "hint" }, "Stronę otwiera Gemini (Twój klucz z Ustawień). Wynik sprawdź przed zapisaniem."));
+
+  async function importLink(raw) {
+    const url = firstUrl(raw) || (/^[\w-]+(\.[\w-]+)+\//.test(raw.trim()) ? "https://" + raw.trim() : null);
+    if (!url) { linkBox.hidden = false; linkInput.focus(); toast("Wklej pełny link do strony z przepisem."); return; }
+    linkInput.value = url;
+    linkBtn.disabled = true;
+    setProgress(0.4, "Gemini czyta stronę…");
+    try {
+      const r = await recipeFromUrl({ ...(await loadAiSettings() || {}), url });
+      if (r.name && !name.value.trim()) name.value = r.name;
+      if (r.servings && !servings.value.trim()) servings.value = r.servings;
+      if (r.time && !time.value.trim()) time.value = r.time;
+      if (r.ingredients.length) ingredients.value = listToLines([...linesToList(ingredients.value), ...r.ingredients]);
+      if (r.steps.length) steps.value = listToLines([...linesToList(steps.value), ...r.steps], "steps");
+      if (r.notes && !notes.value.trim()) notes.value = r.notes;
+      if (!source.value.trim()) source.value = url;
+      linkBox.hidden = true;
+      saveDraft();
+      toast(`Pobrano: ${r.ingredients.length} ${plural(r.ingredients.length, "składnik", "składniki", "składników")}, ${r.steps.length} ${plural(r.steps.length, "krok", "kroki", "kroków")} — sprawdź przed zapisaniem`, 5000);
+    } catch (err) {
+      linkBox.hidden = false;
+      toast(err.message || "Nie udało się pobrać przepisu", 7000);
+    } finally {
+      setProgress(null);
+      linkBtn.disabled = false;
+    }
+  }
+
   const importCard = h("div", { class: "import-card" },
     h("div", { class: "import-title" }, "Dodaj szybko"),
     h("div", { class: "import-buttons" },
@@ -645,12 +680,15 @@ function renderForm() {
         h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, id: "import-input", onchange: (e) => { importImages(e.target.files); e.target.value = ""; } })),
       h("button", { type: "button", class: "import-btn", id: "import-text", onclick: () => { rawBox.hidden = false; rawText.focus(); } },
         h("span", { class: "icon", html: ICONS.edit }),
-        h("span", {}, h("b", {}, "Wklej tekst"), h("small", {}, "ze strony albo wiadomości")))),
+        h("span", {}, h("b", {}, "Wklej tekst"), h("small", {}, "ze strony albo wiadomości"))),
+      h("button", { type: "button", class: "import-btn", id: "import-link", onclick: () => { linkBox.hidden = false; linkInput.focus(); } },
+        h("span", { class: "icon", html: ICONS.link }),
+        h("span", {}, h("b", {}, "Z linku"), h("small", {}, "adres strony z przepisem")))),
     h("p", { class: "hint desktop-only" }, "Na komputerze możesz też wkleić screen skrótem Ctrl+V albo przeciągnąć tu pliki."),
     progress,
     h("button", { type: "button", class: "link-btn", id: "show-raw", hidden: true, onclick: () => { rawBox.hidden = false; rawText.focus(); } },
       "Pokaż odczytany tekst (popraw, jeśli coś jest źle, i rozpoznaj ponownie)"),
-    rawBox);
+    rawBox, linkBox);
 
   // ---- szkic (zeby nic nie przepadlo przy zamknieciu)
   function collect() {
@@ -751,6 +789,7 @@ function renderForm() {
     const { files, text } = pendingImport;
     pendingImport = null;
     if (files?.length) importImages(files);
+    else if (text && firstUrl(text) && text.trim().length < 400) importLink(text); // udostepniony link ze strony
     else if (text) applyParsed(text);
   }
 }
