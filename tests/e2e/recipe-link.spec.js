@@ -5,12 +5,17 @@ const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers
 const RECIPE = { found: true, name: "Pierogi ruskie", servings: "4", time: "90 min",
   ingredients: ["500 g mąki", "500 g ziemniaków", "250 g twarogu"], steps: ["Zagnieć ciasto.", "Przygotuj farsz.", "Lep i gotuj."], notes: "" };
 
-async function mockGemini(page, calls, { reply = RECIPE, status = "URL_RETRIEVAL_STATUS_SUCCESS" } = {}) {
+async function mockGemini(page, calls, { reply = RECIPE, status = "URL_RETRIEVAL_STATUS_SUCCESS", overloaded = [] } = {}) {
   await page.route("https://generativelanguage.googleapis.com/**", async (route) => {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: CORS });
-    if (req.url().includes("/models?")) return route.fulfill({ status: 200, headers: CORS, body: JSON.stringify({ models: [{ name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"] }] }) });
-    calls.push(JSON.parse(req.postData() || "{}"));
+    if (req.url().includes("/models?")) return route.fulfill({ status: 200, headers: CORS, body: JSON.stringify({ models: [
+      { name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-3.6-flash", supportedGenerationMethods: ["generateContent"] }] }) });
+    calls.push({ ...JSON.parse(req.postData() || "{}"), model: req.url().match(/models\/([^:]+):/)?.[1] });
+    if (overloaded.some((m) => req.url().includes("/" + m + ":"))) {
+      return route.fulfill({ status: 503, headers: CORS, body: JSON.stringify({ error: { code: 503, message: "The model is overloaded. Please try again later.", status: "UNAVAILABLE" } }) });
+    }
     return route.fulfill({ status: 200, headers: CORS, body: JSON.stringify({ candidates: [{
       content: { parts: [{ text: "```json\n" + JSON.stringify(reply) + "\n```" }] },
       urlContextMetadata: { urlMetadata: [{ retrievedUrl: "https://example.com/pierogi", urlRetrievalStatus: status }] } }] }) });
@@ -70,4 +75,20 @@ test("przepis z linku: bez klucza AI jest wskazówka", async ({ page }) => {
   await page.fill("#recipe-link", "https://example.com/pierogi");
   await page.click("#recipe-link-go");
   await expect(page.locator("#toast")).toContainText("klucz Gemini");
+});
+
+test("przepis z linku: przeciążony model -> następny model, a gdy wszystkie padną, widać powód", async ({ page }) => {
+  const calls = [];
+  await mockGemini(page, calls, { overloaded: ["gemini-3.8-flash"] });
+  await openForm(page);
+  await page.fill("#recipe-link", "https://example.com/pierogi");
+  await page.click("#recipe-link-go");
+  await expect(page.locator("#recipe-name")).toHaveValue("Pierogi ruskie");
+  expect(calls.map((c) => c.model)).toEqual(["gemini-3.8-flash", "gemini-3.6-flash"]);
+
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await mockGemini(page, calls, { overloaded: ["gemini-3.8-flash", "gemini-3.6-flash"] });
+  await page.click("#import-link"); // po udanym pobraniu pole linku jest schowane
+  await page.click("#recipe-link-go");
+  await expect(page.locator("#toast")).toContainText("The model is overloaded");
 });
